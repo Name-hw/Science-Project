@@ -10,8 +10,7 @@
     "dev": "vite"
   },
   "dependencies": {
-    "linearly": "^0.37.0",
-    "pixi.js": "^8.8.1"
+    "linearly": "^0.37.0"
   },
   "devDependencies": {
     "@eslint/js": "^9.21.0",
