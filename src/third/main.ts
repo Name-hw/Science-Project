@@ -186,7 +186,7 @@ mainLoop();
 canvas.addEventListener('pointerdown', canvasDragStart);
 canvas.addEventListener('pointermove', canvasDragMove);
 canvas.addEventListener('pointerup', canvasDragEnd);
-canvas.addEventListener('pointercancel', canvasDragEnd);
+canvas.addEventListener('pointerleave', canvasDragEnd);
 canvas.addEventListener('lostpointercapture', canvasDragEnd);
 molecule_input.addEventListener('keydown', (event) => {
     if (event.key === 'Enter') {
