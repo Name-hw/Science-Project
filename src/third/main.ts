@@ -1,4 +1,4 @@
-import { Atom, ChemistryState } from "./types";
+import { ChemistryState } from "./types";
 import { getCompoundAtoms, buildChemistryState, createMolecule, tryCombineCompound } from "./utils";
 import { Renderer } from "./Renderer";
 import { vec2 } from 'linearly'

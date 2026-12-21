@@ -1,4 +1,4 @@
-import { ChemistryState, CovalentBond, Compound, ValenceElectronCount, ValenceElectronState, DirectionVectors, directions } from "./types.ts";
+import { ChemistryState, CovalentBond, ValenceElectronCount, ValenceElectronState, DirectionVectors, directions } from "./types.ts";
 import { getAvailableDirections, getOccupiedDirections, getLoneElectronCount, getIonGroups, getCompoundAABB, formatIonCharge } from "./utils.ts";
 import { vec2 } from 'linearly'
 
