@@ -251,8 +251,7 @@ export function molBlockToChemistryState(
                 canvasWidth / 2 + (atom.x - sourceCenterX) * scale,
                 canvasHeight / 2 - (atom.y - sourceCenterY) * scale,
             ],
-            charge: atom.charge,
-            compoundId: nextId++
+            charge: atom.charge
         })
     );
 

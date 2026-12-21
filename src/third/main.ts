@@ -1,9 +1,7 @@
 import { Atom, ChemistryState } from "./types";
-import { getCompoundAtoms, appendCompound, combineCompound } from "./utils";
+import { getCompoundAtoms, buildChemistryState, createMolecule, tryCombineCompound } from "./utils";
 import { Renderer } from "./Renderer";
 import { vec2 } from 'linearly'
-import { fetchCompoundMolBlock, searchCompounds } from "./Chemistry/PubChem/PubChemClient";
-import { molBlockToChemistryState } from "./Chemistry/MoleculeConverter";
 
 const molecule_input = document.getElementById('moleculeInput') as HTMLInputElement;
 const create_button = document.getElementById('createButton') as HTMLButtonElement;
@@ -21,7 +19,6 @@ const ATOM_RADIUS = 20;
 let lastTime: number | null = null; // 초 단위임
 
 let selectedCompoundId: number | null = null;
-let selectedCompoundAtoms: Atom[] = [];
 let draggedAtoms: {
     atom: ChemistryState["atoms"][number];
     startPosition: vec2;
@@ -39,27 +36,6 @@ function getCanvasPosition(event: PointerEvent): vec2 {
     ];
 }
 
-async function buildChemistryState(
-    input: string
-): Promise<ChemistryState> {
-    const result = await searchCompounds(input);
-
-    const cid = result.recommendedCid;
-
-    if (cid === null) {
-        throw new Error("화합물을 자동으로 선택할 수 없습니다.");
-    }
-
-    const molBlock = await fetchCompoundMolBlock(cid);
-
-    return molBlockToChemistryState(
-        molBlock,
-        canvas.width,
-        canvas.height,
-        input
-    );
-}
-
 //
 // 코드 구조
 // 1. 초기화
@@ -71,7 +47,7 @@ async function init() {
     canvas.width = window.innerWidth - 75;
     canvas.height = window.innerHeight * (3 / 4);
 
-    chemistryState = await buildChemistryState("H2O");
+    chemistryState = await buildChemistryState(canvas, "H2O");
 }
 
 // 2. 메인루프
@@ -114,7 +90,6 @@ function canvasDragStart(event: PointerEvent) {
     canvas.setPointerCapture(event.pointerId);
 
     selectedCompoundId = compound.id
-    selectedCompoundAtoms = compoundAtoms
     draggedAtoms = compoundAtoms.map(atom => ({
         atom,
         startPosition: [...atom.position],
@@ -153,28 +128,13 @@ function canvasDragMove(event: PointerEvent) {
 }
 
 function canvasDragEnd() {
-    if (selectedCompoundId) {
-        combineCompound(chemistryState, selectedCompoundId, selectedCompoundAtoms);
+    if (selectedCompoundId !== null) {
+        tryCombineCompound(chemistryState, selectedCompoundId, canvas);
     }
 
     selectedCompoundId = null;
     draggedAtoms = [];
     isDragging = false;
-}
-
-async function createMolecule() {
-    try {
-        const nextState = await buildChemistryState(
-            molecule_input.value
-        );
-
-        appendCompound(chemistryState, nextState);
-
-        renderer.render(chemistryState);
-
-    } catch (error) {
-        console.error("분자 생성 실패:", error);
-    }
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
@@ -190,10 +150,12 @@ canvas.addEventListener('pointercancel', canvasDragEnd);
 canvas.addEventListener('lostpointercapture', canvasDragEnd);
 molecule_input.addEventListener('keydown', (event) => {
     if (event.key === 'Enter') {
-        createMolecule();
+        createMolecule(chemistryState, molecule_input.value, canvas);
     }
 });
-create_button.addEventListener('click', createMolecule);
+create_button.addEventListener('click', () => {
+    createMolecule(chemistryState, molecule_input.value, canvas)
+});
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 

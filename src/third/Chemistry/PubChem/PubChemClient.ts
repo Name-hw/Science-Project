@@ -1,6 +1,7 @@
 import {
     hasSameComposition,
-    normalizeChemicalFormula
+    normalizeChemicalFormula,
+    parseChemicalFormula
 } from "../FormulaParser";
 
 export interface CompoundCandidate {
@@ -40,9 +41,12 @@ interface PropertyResponse {
 }
 
 function isChemicalFormula(input: string): boolean {
-    return /^(?:[A-Z][a-z]?\d*|\((?:[A-Z][a-z]?\d*)+\)\d*)+$/.test(
-        input.replace(/\s/g, "")
-    );
+    try {
+        parseChemicalFormula(input.replace(/\s/g, ""));
+        return true;
+    } catch {
+        return false;
+    }
 }
 
 async function searchByFormula(
@@ -80,7 +84,7 @@ async function searchByName(
     const url =
         `${PUBCHEM_API}/compound/name/` +
         `${encodeURIComponent(normalizedName)}/property/` +
-        `MolecularFormula,IUPACName/JSON`;
+        `MolecularFormulaNoCharge,IUPACName/JSON`;
 
     const candidates = await fetchCompoundProperties(url);
 
@@ -177,4 +181,30 @@ async function fetchCompoundProperties(
         name: item.IUPACName ?? `CID ${item.CID}`,
         iupacName: item.IUPACName ?? "",
     }));
+}
+
+const molBlockCache = new Map<number, string>();
+const molBlockRequests = new Map<number, Promise<string>>();
+
+export async function fetchCompoundMolBlockCached(
+    cid: number
+): Promise<string> {
+    const cached = molBlockCache.get(cid);
+    if (cached !== undefined) return cached;
+
+    const pending = molBlockRequests.get(cid);
+    if (pending) return pending;
+
+    const request = fetchCompoundMolBlock(cid)
+        .then(molBlock => {
+            molBlockCache.set(cid, molBlock);
+            return molBlock;
+        })
+        .finally(() => {
+            molBlockRequests.delete(cid);
+        });
+
+    molBlockRequests.set(cid, request);
+
+    return request;
 }

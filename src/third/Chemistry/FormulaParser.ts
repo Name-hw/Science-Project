@@ -87,6 +87,33 @@ export function parseChemicalFormula(
     return result;
 }
 
+export function parseFormulaCoefficient(input: string): {
+    coefficient: number;
+    formula: string;
+} {
+    const match = input.trim().match(/^(\d+)\s*(.+)$/);
+
+    if (!match) {
+        return {
+            coefficient: 1,
+            formula: input.trim()
+        };
+    }
+
+    const coefficient = Number(match[1]);
+    const formula = match[2].trim();
+
+    if (
+        !Number.isSafeInteger(coefficient) ||
+        coefficient < 1 ||
+        !formula
+    ) {
+        throw new Error("잘못된 화학식입니다.");
+    }
+
+    return { coefficient, formula };
+}
+
 export function hasSameComposition(
     formulaA: string,
     formulaB: string

@@ -1,5 +1,5 @@
-import { ChemistryState, CovalentBond, ValenceElectronCount, ValenceElectronState, DirectionVectors, directions } from "./types.ts";
-import { getAvailableDirections, getOccupiedDirections, getLoneElectronCount, getIonGroups, formatIonCharge } from "./utils.ts";
+import { ChemistryState, CovalentBond, Compound, ValenceElectronCount, ValenceElectronState, DirectionVectors, directions } from "./types.ts";
+import { getAvailableDirections, getOccupiedDirections, getLoneElectronCount, getIonGroups, getCompoundAABB, formatIonCharge } from "./utils.ts";
 import { vec2 } from 'linearly'
 
 export class Renderer {
@@ -22,6 +22,7 @@ export class Renderer {
         this.drawBonds(state);
         this.drawLoneElectrons(state);
         this.drawIonGroups(state);
+        this.drawCompoundBounds(state)
     }
 
     private clear(): void {
@@ -113,6 +114,68 @@ export class Renderer {
         ctx.stroke();
     }
 
+    // 비공유 전자점 렌더링
+    private drawLoneElectrons(state: ChemistryState): void {
+        const ctx = this.ctx;
+
+        for (const atom of state.atoms) {
+            const availableDirections = getAvailableDirections(getOccupiedDirections(state, atom));
+            const valenceElectronState: ValenceElectronState = {
+                top: 0,
+                right: 0,
+                bottom: 0,
+                left: 0
+            };
+            let remainingElectrons = getLoneElectronCount(state, atom);
+
+            for (const direction of directions) {
+                if (!availableDirections.includes(direction)) continue;
+                if (remainingElectrons <= 0) break;
+
+                const count = Math.min(remainingElectrons, 2);
+
+                valenceElectronState[direction] =
+                    count as ValenceElectronCount;
+
+                remainingElectrons -= count;
+            }
+
+            for (let i = 0; i < 4; i++) {
+                const direction = ["top", "right", "bottom", "left"][i] as keyof ValenceElectronState;
+                const count = valenceElectronState[direction];
+                const padding = 2;
+                const radius = 10;
+
+                const directionVector = DirectionVectors[direction];
+
+                const perpendicular: vec2 = [
+                    -directionVector[1],
+                    directionVector[0],
+                ];
+
+                const centerX =
+                    atom.position[0] + (radius + padding) * directionVector[0];
+
+                const centerY =
+                    atom.position[1] + (radius + padding) * directionVector[1];
+
+                for (let j = 0; j < count; j++) {
+                    const offset = count === 1
+                        ? 0
+                        : (j === 0 ? -4 : 4);
+
+                    const dotX = centerX + perpendicular[0] * offset;
+                    const dotY = centerY + perpendicular[1] * offset;
+
+                    ctx.beginPath();
+                    ctx.arc(dotX, dotY, 2, 0, 2 * Math.PI);
+                    ctx.fillStyle = "black";
+                    ctx.fill();
+                }
+            }
+        }
+    }
+
     // 이온 결합 렌더링 (대괄호 치고 전하 표시)
     private drawIonGroups(state: ChemistryState): void {
         const ctx = this.ctx;
@@ -173,65 +236,26 @@ export class Renderer {
         }
     }
 
-    // 비공유 전자점 렌더링
-    private drawLoneElectrons(state: ChemistryState): void {
+    private drawCompoundBounds(
+        state: ChemistryState
+    ): void {
         const ctx = this.ctx;
 
-        for (const atom of state.atoms) {
-            const availableDirections = getAvailableDirections(getOccupiedDirections(state, atom));
-            const valenceElectronState: ValenceElectronState = {
-                top: 0,
-                right: 0,
-                bottom: 0,
-                left: 0
-            };
-            let remainingElectrons = getLoneElectronCount(state, atom);
+        for (const compound of state.compounds) {
+            const bounds = getCompoundAABB(state, compound);
+            if (!bounds) continue
 
-            for (const direction of directions) {
-                if (!availableDirections.includes(direction)) continue;
-                if (remainingElectrons <= 0) break;
+            const width = bounds.max[0] - bounds.min[0];
+            const height = bounds.max[1] - bounds.min[1];
 
-                const count = Math.min(remainingElectrons, 2);
-
-                valenceElectronState[direction] =
-                    count as ValenceElectronCount;
-
-                remainingElectrons -= count;
-            }
-
-            for (let i = 0; i < 4; i++) {
-                const direction = ["top", "right", "bottom", "left"][i] as keyof ValenceElectronState;
-                const count = valenceElectronState[direction];
-                const padding = 2;
-                const radius = 10;
-
-                const directionVector = DirectionVectors[direction];
-
-                const perpendicular: vec2 = [
-                    -directionVector[1],
-                    directionVector[0],
-                ];
-
-                const centerX =
-                    atom.position[0] + (radius + padding) * directionVector[0];
-
-                const centerY =
-                    atom.position[1] + (radius + padding) * directionVector[1];
-
-                for (let j = 0; j < count; j++) {
-                    const offset = count === 1
-                        ? 0
-                        : (j === 0 ? -4 : 4);
-
-                    const dotX = centerX + perpendicular[0] * offset;
-                    const dotY = centerY + perpendicular[1] * offset;
-
-                    ctx.beginPath();
-                    ctx.arc(dotX, dotY, 2, 0, 2 * Math.PI);
-                    ctx.fillStyle = "black";
-                    ctx.fill();
-                }
-            }
+            ctx.strokeStyle = "rgba(0, 0, 0, 1)";
+            ctx.lineWidth = 1;
+            ctx.strokeRect(
+                bounds.min[0],
+                bounds.min[1],
+                width,
+                height
+            );
         }
     }
 }

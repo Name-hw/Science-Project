@@ -11,7 +11,43 @@ export interface ElementData {
     atomicNumber: number;
     outermostElectronCount: number;
     valenceElectronCount: number;
-    typicalCovalentValence: number;
+}
+
+// 전체 화학 상태
+export interface ChemistryState {
+    compounds: Compound[];
+    atoms: Atom[];
+    bonds: Bond[];
+}
+
+// 원자
+export interface Atom {
+    id: number;
+    symbol: ElementSymbol;
+    position: vec2;
+    charge: number;
+}
+
+// 화학 결합 (공유 결합과 이온 결합 모두 포함)
+export type Bond = CovalentBond | IonicBond;
+export interface CovalentBond {
+    id: number;
+    type: "covalent";
+    atomA: number;
+    atomB: number;
+    order: 1 | 2 | 3;
+}
+export interface IonicBond {
+    id: number;
+    type: "ionic";
+    atomA: number;
+    atomB: number;
+}
+
+// 화합물 (이온 결합 표시를 위해 만듦)
+export interface Compound {
+    id: number;
+    atomIds: number[];
 }
 
 // 전자점 배치 방향
@@ -28,42 +64,8 @@ export const directions: Direction[] = ["top", "right", "bottom", "left"];
 export type ValenceElectronCount = 0 | 1 | 2;
 export type ValenceElectronState = Record<Direction, ValenceElectronCount>;
 
-// 원자
-export interface Atom {
-    id: number;
-    symbol: ElementSymbol;
-    position: vec2;
-    charge: number;
-}
-
-// 화학 결합 (공유 결합과 이온 결합 모두 포함)
-export type Bond = CovalentBond | IonicBond;
-
-export interface CovalentBond {
-    id: number;
-    type: "covalent";
-    atomA: number;
-    atomB: number;
-    order: 1 | 2 | 3;
-}
-
-export interface IonicBond {
-    id: number;
-    type: "ionic";
-    atomA: number;
-    atomB: number;
-}
-
-// 화합물 (이온 결합 표시를 위해 만듦)
-export interface Compound {
-    id: number;
-    formula: string;
-    atomIds: number[];
-}
-
-// 전체 화학 상태
-export interface ChemistryState {
-    compounds: Compound[];
-    atoms: Atom[];
-    bonds: Bond[];
+// AABB
+export type AABB = {
+    min: vec2,
+    max: vec2
 }

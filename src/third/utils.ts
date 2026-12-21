@@ -1,10 +1,49 @@
-import { ChemistryState, Atom, Bond, Direction, Compound } from "./types";
+import { ElementSymbol, ChemistryState, Atom, Bond, Direction, Compound, AABB } from "./types";
 import { ElementTable } from "./ElementTable";
 import { vec2 } from "linearly";
-
-const NEIGHBOUR_ATOM_DISTANCE = 20
+import { fetchCompoundMolBlockCached, searchCompounds } from "./Chemistry/PubChem/PubChemClient";
+import { molBlockToChemistryState } from "./Chemistry/MoleculeConverter";
+import { parseFormulaCoefficient } from "./Chemistry/FormulaParser"
 
 // 도움될만한 함수들
+export function getAtomById(state: ChemistryState, atomId: number): Atom | undefined {
+    return state.atoms.find(atom => atom.id == atomId)
+}
+
+export function getBondById(state: ChemistryState, bondId: number): Bond | undefined {
+    return state.bonds.find(bond => bond.id == bondId)
+}
+
+export function getCompoundById(state: ChemistryState, compoundId: number): Compound | undefined {
+    return state.compounds.find(compound => compound.id == compoundId)
+}
+
+export function getCompoundByAtom(state: ChemistryState, atom: Atom): Compound | undefined {
+    return state.compounds.find(compound => compound.atomIds.includes(atom.id))
+}
+
+export function getDirection(from: vec2, to: vec2): Direction {
+    const dx = to[0] - from[0];
+    const dy = to[1] - from[1];
+
+    if (Math.abs(dx) > Math.abs(dy)) {
+        return dx > 0 ? "right" : "left";
+    }
+
+    return dy > 0 ? "bottom" : "top";
+}
+
+export function getNextId(items: { id: number }[]): number {
+    return items.reduce(
+        (maxId, item) => Math.max(maxId, item.id),
+        -1
+    ) + 1;
+}
+
+export function getIndex(items: { id: number }[], itemId: number): number {
+    return items.findIndex(item => item.id == itemId);
+}
+
 export function getLoneElectronCount(
     state: ChemistryState,
     atom: Atom
@@ -25,7 +64,7 @@ export function getLoneElectronCount(
     const nonBondingElectrons =
         valence - atom.charge - bondOrderSum;
 
-    return nonBondingElectrons;
+    return Math.max(0, nonBondingElectrons);
 }
 
 export function getOccupiedDirections(state: ChemistryState, atom: Atom): Direction[] {
@@ -192,22 +231,224 @@ export function getIonGroups(
     return result;
 }
 
-export function getDirection(from: vec2, to: vec2): Direction {
-    const dx = to[0] - from[0];
-    const dy = to[1] - from[1];
+export function getCompoundFormula(
+    state: ChemistryState,
+    compound: Compound
+): string {
+    const atomIds = new Set(compound.atomIds);
+    const composition = new Map<Atom["symbol"], number>();
 
-    if (Math.abs(dx) > Math.abs(dy)) {
-        return dx > 0 ? "right" : "left";
+    for (const atom of state.atoms) {
+        if (!atomIds.has(atom.id)) continue;
+
+        composition.set(
+            atom.symbol,
+            (composition.get(atom.symbol) ?? 0) + 1
+        );
     }
 
-    return dy > 0 ? "bottom" : "top";
+    const hasCarbon = composition.has("C");
+
+    const symbols = [...composition.keys()].sort((a, b) => {
+        if (hasCarbon) {
+            if (a === "C") return -1;
+            if (b === "C") return 1;
+            if (a === "H") return -1;
+            if (b === "H") return 1;
+        }
+
+        return a.localeCompare(b);
+    });
+
+    return symbols.map(symbol => {
+        const count = composition.get(symbol)!;
+        return `${symbol}${count > 1 ? count : ""}`;
+    }).join("");
 }
 
-export function getNextId(items: { id: number }[]): number {
-    return items.reduce(
-        (maxId, item) => Math.max(maxId, item.id),
-        -1
-    ) + 1;
+export function repeatMoleculeAsCompound(
+    source: ChemistryState,
+    count: number,
+    canvasWidth: number,
+    canvasHeight: number,
+    gap = 40
+): ChemistryState {
+    if (!Number.isSafeInteger(count) || count < 1) {
+        throw new Error("분자 개수가 올바르지 않습니다.");
+    }
+
+    if (source.atoms.length === 0) {
+        throw new Error("복제할 원자가 없습니다.");
+    }
+
+    const xs = source.atoms.map(atom => atom.position[0]);
+    const ys = source.atoms.map(atom => atom.position[1]);
+
+    const minX = Math.min(...xs);
+    const maxX = Math.max(...xs);
+    const minY = Math.min(...ys);
+    const maxY = Math.max(...ys);
+
+    const moleculeWidth = Math.max(maxX - minX, 1);
+    const moleculeHeight = Math.max(maxY - minY, 1);
+
+    const centerX = (minX + maxX) / 2;
+    const centerY = (minY + maxY) / 2;
+
+    const columns = Math.ceil(Math.sqrt(count));
+    const rows = Math.ceil(count / columns);
+
+    const result: ChemistryState = {
+        atoms: [],
+        bonds: [],
+        compounds: [{
+            id: 0,
+            atomIds: []
+        }]
+    };
+
+    let nextAtomId = 0;
+    let nextBondId = 0;
+
+    for (let i = 0; i < count; i++) {
+        const column = i % columns;
+        const row = Math.floor(i / columns);
+
+        const offsetX =
+            canvasWidth / 2 +
+            (column - (columns - 1) / 2) * (moleculeWidth + gap) -
+            centerX;
+
+        const offsetY =
+            canvasHeight / 2 +
+            (row - (rows - 1) / 2) * (moleculeHeight + gap) -
+            centerY;
+
+        const atomIdMap = new Map<number, number>();
+
+        // 원자 복제
+        for (const atom of source.atoms) {
+            const newId = nextAtomId++;
+
+            atomIdMap.set(atom.id, newId);
+
+            result.atoms.push({
+                ...atom,
+                id: newId,
+                position: [
+                    atom.position[0] + offsetX,
+                    atom.position[1] + offsetY
+                ]
+            });
+
+            result.compounds[0].atomIds.push(newId);
+        }
+
+        // 결합 복제
+        for (const bond of source.bonds) {
+            const atomA = atomIdMap.get(bond.atomA);
+            const atomB = atomIdMap.get(bond.atomB);
+
+            if (atomA === undefined || atomB === undefined) {
+                throw new Error("결합의 원자 참조가 올바르지 않습니다.");
+            }
+
+            result.bonds.push({
+                ...bond,
+                id: nextBondId++,
+                atomA,
+                atomB
+            });
+        }
+    }
+
+    return result;
+}
+
+export function buildAtomicElementState(
+    symbol: ElementSymbol,
+    count: number,
+    canvasWidth: number,
+    canvasHeight: number,
+    spacing = 60
+): ChemistryState {
+    if (!Number.isSafeInteger(count) || count < 1) {
+        throw new Error("원자 개수가 올바르지 않습니다.");
+    }
+
+    const columns = Math.ceil(Math.sqrt(count));
+    const rows = Math.ceil(count / columns);
+
+    const startX = canvasWidth / 2 - (columns - 1) * spacing / 2;
+    const startY = canvasHeight / 2 - (rows - 1) * spacing / 2;
+
+    const atoms: Atom[] = [];
+    const atomIds: number[] = [];
+
+    for (let i = 0; i < count; i++) {
+        const id = i;
+
+        atoms.push({
+            id,
+            symbol,
+            position: [
+                startX + (i % columns) * spacing,
+                startY + Math.floor(i / columns) * spacing
+            ],
+            charge: 0
+        });
+
+        atomIds.push(id);
+    }
+
+    return {
+        atoms,
+        bonds: [],
+        compounds: [{
+            id: 0,
+            atomIds
+        }]
+    };
+}
+
+export async function createMolecule(
+    state: ChemistryState,
+    input: string,
+    canvas: HTMLCanvasElement
+): Promise<void> {
+    try {
+        const { coefficient, formula } =
+            parseFormulaCoefficient(input);
+
+        let nextState: ChemistryState;
+
+        // 단원자 원소인지 확인
+        if (Object.prototype.hasOwnProperty.call(ElementTable, formula)) {
+            nextState = buildAtomicElementState(
+                formula as ElementSymbol,
+                coefficient,
+                canvas.width,
+                canvas.height
+            );
+        } else {
+            const source = await buildChemistryState(
+                canvas,
+                formula
+            );
+
+            nextState = repeatMoleculeAsCompound(
+                source,
+                coefficient,
+                canvas.width,
+                canvas.height
+            );
+        }
+
+        appendCompound(state, nextState);
+
+    } catch (error) {
+        console.error("분자 생성 실패:", error);
+    }
 }
 
 export function formatIonCharge(charge: number): string {
@@ -327,6 +568,61 @@ export function layoutCompound(
     }
 }
 
+export async function buildChemistryState(
+    canvas: HTMLCanvasElement,
+    input: string
+): Promise<ChemistryState> {
+    const result = await searchCompounds(input);
+
+    const cid = result.recommendedCid;
+
+    if (cid === null) {
+        throw new Error("화합물을 자동으로 선택할 수 없습니다.");
+    }
+
+    const molBlock = await fetchCompoundMolBlockCached(cid);
+
+    return molBlockToChemistryState(
+        molBlock,
+        canvas.width,
+        canvas.height,
+        input
+    );
+}
+
+export function getCovalentBondOrderSum(
+    state: ChemistryState,
+    atomId: number
+): number {
+    let sum = 0;
+
+    for (const bond of state.bonds) {
+        if (bond.type !== "covalent") continue;
+
+        if (bond.atomA === atomId || bond.atomB === atomId) {
+            sum += bond.order;
+        }
+    }
+
+    return sum;
+}
+
+export function canFormCovalentBond(
+    state: ChemistryState,
+    atom: Atom
+): boolean {
+    const bondOrderSum = getCovalentBondOrderSum(
+        state,
+        atom.id
+    );
+
+    const electronCount = getLoneElectronCount(state, atom) + bondOrderSum * 2;
+
+    const targetElectronCount = atom.symbol === "H" || atom.symbol === "He" ? 2 : 8;
+
+    return electronCount < targetElectronCount;
+}
+
 export function appendCompound(state: ChemistryState, nextState: ChemistryState): void {
     let nextAtomId = getNextId(state.atoms);
     let nextBondId = getNextId(state.bonds);
@@ -379,136 +675,136 @@ export function appendCompound(state: ChemistryState, nextState: ChemistryState)
     }
 }
 
-export function getCompoundByAtom(state: ChemistryState, atom: Atom): Compound | undefined {
-    return state.compounds.find(compound => compound.atomIds.includes(atom.id))
-}
+export async function tryCombineCompound(
+    state: ChemistryState,
+    compoundId: number,
+    canvas: HTMLCanvasElement
+): Promise<boolean> {
+    const compound1 = getCompoundById(state, compoundId);
+    if (!compound1) return false;
 
-export function getNeighbourCompoundByAtoms(state: ChemistryState, compoundId: number, compoundAtoms: Atom[]): Compound | undefined {
-    for (const atomA of compoundAtoms) {
-        const posA = atomA.position
+    const aabb1 = getCompoundAABB(state, compound1);
+    if (!aabb1) return false;
 
-        for (const atomB of state.atoms) {
-            const compoundB = getCompoundByAtom(state, atomB)
-            if (atomA == atomB || compoundId == compoundB?.id) continue
+    const compound2 = state.compounds.find(compound => {
+        if (compound.id === compoundId) return false;
 
-            const posB = atomB.position
-            const dst = vec2.distance(posA, posB)
+        const aabb2 = getCompoundAABB(state, compound);
+        return aabb2 !== null && intersectsAABB(aabb1, aabb2);
+    });
 
-            if (dst <= NEIGHBOUR_ATOM_DISTANCE) {
-                return compoundB
-            }
-        }
+    if (!compound2) return false;
+
+    const combinedCompound: Compound = {
+        id: compound1.id,
+        atomIds: [
+            ...new Set([
+                ...compound1.atomIds,
+                ...compound2.atomIds
+            ])
+        ]
+    };
+
+    const formula = getCompoundFormula(state, combinedCompound);
+
+    let nextState: ChemistryState;
+
+    try {
+        nextState = await buildChemistryState(canvas, formula);
+    } catch (error) {
+        console.error("화합물 구조 조회 실패:", error);
+        return false;
     }
-}
 
-function getCovalentBondOrderSum(
-    state: ChemistryState,
-    atomId: number
-): number {
-    return getConnectedBonds(state, atomId).reduce(
-        (sum, bond) =>
-            sum + (bond.type === "covalent" ? bond.order : 0),
-        0
+    // 기존 두 Compound의 원자 ID
+    const removedAtomIds = new Set(combinedCompound.atomIds);
+
+    // 기존 원자 제거
+    state.atoms = state.atoms.filter(
+        atom => !removedAtomIds.has(atom.id)
     );
-}
 
-function canFormCovalentBond(
-    state: ChemistryState,
-    atom: Atom
-): boolean {
-    if (atom.charge !== 0) return false;
-
-    const maxValence =
-        ElementTable[atom.symbol].typicalCovalentValence;
-
-    return getCovalentBondOrderSum(state, atom.id) < maxValence;
-}
-
-function hasBondBetween(
-    state: ChemistryState,
-    atomA: number,
-    atomB: number
-): boolean {
-    return state.bonds.some(
+    // 기존 원자를 참조하는 결합 제거
+    state.bonds = state.bonds.filter(
         bond =>
-            (bond.atomA === atomA && bond.atomB === atomB) ||
-            (bond.atomA === atomB && bond.atomB === atomA)
+            !removedAtomIds.has(bond.atomA) &&
+            !removedAtomIds.has(bond.atomB)
     );
-}
 
-export function findBondableAtom(
-    state: ChemistryState,
-    atomA: Atom,
-    sourceCompoundId: number
-): Atom | null {
-    if (!canFormCovalentBond(state, atomA)) return null;
+    // 기존 Compound 제거
+    state.compounds = state.compounds.filter(
+        compound =>
+            compound.id !== compound1.id &&
+            compound.id !== compound2.id
+    );
 
-    let closestAtom: Atom | null = null;
-    let minDistance = NEIGHBOUR_ATOM_DISTANCE;
+    // 새로운 구조 추가
+    appendCompound(state, nextState);
 
-    for (const atomB of state.atoms) {
-        const compoundB = getCompoundByAtom(state, atomB);
-
-        if (!compoundB || compoundB.id === sourceCompoundId) continue;
-        if (!canFormCovalentBond(state, atomB)) continue;
-        if (hasBondBetween(state, atomA.id, atomB.id)) continue;
-
-        const distance = vec2.distance(
-            atomA.position,
-            atomB.position
-        );
-
-        if (distance < minDistance) {
-            minDistance = distance;
-            closestAtom = atomB;
-        }
-    }
-
-    return closestAtom;
+    return true;
 }
 
 export function combineCompound(
     state: ChemistryState,
-    compoundId: number,
-    compoundAtoms: Atom[]
-): Bond | null {
-    let bestPair: {
-        atomA: Atom;
-        atomB: Atom;
-        distance: number;
-    } | null = null;
+    compoundId1: number,
+    compoundId2: number
+): Compound | undefined {
+    if (compoundId1 === compoundId2) return;
 
-    // 가장 가까운 결합 후보 검색
-    for (const atomA of compoundAtoms) {
-        const atomB = findBondableAtom(
-            state,
-            atomA,
-            compoundId
-        );
+    const compound1 = getCompoundById(state, compoundId1);
+    const compound2 = getCompoundById(state, compoundId2);
 
-        if (!atomB) continue;
+    if (!compound1 || !compound2) return;
 
-        const distance = vec2.distance(
-            atomA.position,
-            atomB.position
-        );
+    const index = state.compounds.indexOf(compound2);
+    if (index === -1) return;
 
-        if (!bestPair || distance < bestPair.distance) {
-            bestPair = { atomA, atomB, distance };
-        }
+    compound1.atomIds = [
+        ...new Set([
+            ...compound1.atomIds,
+            ...compound2.atomIds
+        ])
+    ];
+
+    state.compounds.splice(index, 1);
+
+    return compound1;
+}
+
+// 충돌 감지 (화합물 드래그로 화학 결합 상호작용 시 필요)
+export function getCompoundAABB(
+    state: ChemistryState,
+    compound: Compound
+): AABB | null {
+    const atoms = getCompoundAtoms(state, compound.id);
+
+    if (atoms.length === 0) return null;
+
+    let minX = Infinity;
+    let minY = Infinity;
+    let maxX = -Infinity;
+    let maxY = -Infinity;
+
+    const padding = 30;
+
+    for (const atom of atoms) {
+        const [x, y] = atom.position;
+
+        minX = Math.min(minX, x - padding);
+        minY = Math.min(minY, y - padding);
+        maxX = Math.max(maxX, x + padding);
+        maxY = Math.max(maxY, y + padding);
     }
 
-    if (!bestPair) return null;
-
-    const bond: Bond = {
-        id: getNextId(state.bonds),
-        type: "covalent",
-        atomA: bestPair.atomA.id,
-        atomB: bestPair.atomB.id,
-        order: 1,
+    return {
+        min: [minX, minY],
+        max: [maxX, maxY]
     };
+}
 
-    state.bonds.push(bond);
-
-    return bond;
+export function intersectsAABB(
+    a: AABB,
+    b: AABB
+): boolean {
+    return (a.min[0] <= b.max[0] && a.max[0] >= b.min[0]) && (a.min[1] <= b.max[1] && a.max[1] >= b.min[1])
 }
